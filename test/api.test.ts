@@ -52,9 +52,11 @@ describe('API', () => {
   it('rate limits, sets security headers and refuses insecure live config', async () => {
     const { a, seed } = await app({ RATE_LIMIT_PER_MINUTE: 2 });
     const h = { authorization: `Bearer ${seed.tokens.u_bob}` };
+    // Seeding used 1 of 2. Rotating fake tokens does not open new buckets, so the real token is limited too.
     const codes = [];
-    for (let i = 0; i < 3; i++) codes.push((await a.inject({ url: '/v1/me', headers: h })).statusCode);
-    expect(codes).toEqual([200, 200, 429]);
+    for (const auth of [`Bearer pat_${'x'.repeat(43)}`, `Bearer pat_${'y'.repeat(43)}`]) codes.push((await a.inject({ url: '/v1/me', headers: { authorization: auth } })).statusCode);
+    codes.push((await a.inject({ url: '/v1/me', headers: h })).statusCode);
+    expect(codes).toEqual([401, 429, 429]);
     expect((await a.inject({ url: '/' })).headers['content-security-policy']).toMatch(/script-src 'sha256-/);
     expect(() => loadConfig({ HIGHLEVEL_MODE: 'live', HIGHLEVEL_TOKEN: 't' })).toThrow(/API_KEY/);
   });
