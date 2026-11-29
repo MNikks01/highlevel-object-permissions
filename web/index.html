@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Custom object permissions</title>
+<style>
+  :root { --fg: #1d2330; --muted: #4d5566; --line: #d9dee7; --bg: #f7f8fa; --accent: #1d5bd6; --ok: #1f7a45; --bad: #b42318; color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; color: var(--fg); background: var(--bg); }
+  main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 15px; margin: 24px 0 8px; }
+  p.sub { color: var(--muted); margin: 0 0 16px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; overflow-x: auto; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button, select { font: inherit; padding: 7px 12px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+  select { background: #fff; color: var(--fg); border-color: var(--line); }
+  button.ghost { background: #fff; color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+  pre { white-space: pre-wrap; font-size: 12px; margin: 0; }
+  #msg { color: var(--bad); min-height: 20px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Custom object permissions</h1>
+  <p class="sub">Act as a user: you see only the listings the policy lets you read, without hidden fields, and writes are checked against the rules.</p>
+  <div class="card">
+    <div class="row">
+      <button id="seed" class="ghost">Seed sandbox</button>
+      <label for="who">Act as</label>
+      <select id="who"><option value="u_admin">Asha (admin)</option><option value="u_alice">Alice (agent, east)</option><option value="u_bob">Bob (agent, west)</option></select>
+      <button id="list">List listings</button>
+      <button id="close" class="ghost">Try to edit a closed listing</button>
+      <button id="steal" class="ghost">Try to take over someone's listing</button>
+    </div>
+    <div id="msg"></div>
+    <pre id="out"></pre>
+  </div>
+  <h2>Listings visible to this user</h2>
+  <div class="card"><table><thead><tr><th>Id</th><th>Name</th><th>Region</th><th>Status</th><th>Owner</th><th>Commission</th></tr></thead><tbody id="rows"></tbody></table></div>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const KEY = 'custom_objects.listing';
+  let tokens = {};
+  let rows = [];
+  async function call(method, path, body) {
+    const token = tokens[$('who').value];
+    const res = await fetch(path, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
+    return { status: res.status, data };
+  }
+  const show = (title, r) => { $('out').innerHTML = `<b class="${r.status < 300 ? 'ok' : 'bad'}">${esc(title)}: HTTP ${r.status}</b>\n${esc(JSON.stringify(r.data, null, 2))}`; };
+  async function list() {
+    const r = await call('GET', `/v1/objects/${KEY}/records?limit=50`);
+    rows = r.data.items || [];
+    $('rows').innerHTML = rows.map((x) => `<tr><td>${esc(x.id)}</td><td>${esc(x.properties.name)}</td><td>${esc(x.properties.region)}</td><td>${esc(x.properties.status)}</td><td>${esc(x.owner.join(', '))}</td><td>${x.properties.commission === undefined ? '<i>hidden</i>' : esc(x.properties.commission)}</td></tr>`).join('');
+    show(`${rows.length} visible`, { status: r.status, data: { nextCursor: r.data.nextCursor, upstreamPagesScanned: r.data.upstreamPagesScanned } });
+  }
+  $('seed').onclick = async () => { const res = await fetch('/v1/sandbox/seed', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"records":200}' }); const d = await res.json(); tokens = d.tokens || {}; $('msg').textContent = res.ok ? '' : (d.message || 'seed failed'); if (res.ok) await list(); };
+  $('who').onchange = list;
+  $('list').onclick = list;
+  $('close').onclick = async () => { const c = rows.find((x) => x.properties.status === 'closed'); if (!c) return show('no closed listing visible', { status: 0, data: {} }); show(`edit closed ${c.id}`, await call('PATCH', `/v1/objects/${KEY}/records/${c.id}`, { properties: { asking_price: 1 } })); };
+  $('steal').onclick = async () => { const me = $('who').value; const c = rows.find((x) => !x.owner.includes(me)); if (!c) return show('every visible listing is yours', { status: 0, data: {} }); show(`take over ${c.id}`, await call('PATCH', `/v1/objects/${KEY}/records/${c.id}`, { owner: [me] })); };
+</script>
+</body>
+</html>
